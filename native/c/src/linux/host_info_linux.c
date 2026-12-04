@@ -1,5 +1,3 @@
-#define _POSIX_C_SOURCE 200809L
-
 #include "dc_native_internal.h"
 
 #include <limits.h>
@@ -62,7 +60,7 @@ static int dc_read_os_release_pretty_name(char* out, size_t out_cap) {
     return 0;
   }
 
-  char line[512];
+  char line[512] = {0};
   int found = 0;
   while (fgets(line, (int)sizeof(line), fp) != NULL) {
     if (dc_extract_pretty_name_value(line, out, out_cap)) {
@@ -87,7 +85,7 @@ dc_status_t dc_probe_host_info(dc_host_info_t* out_info) {
     return DC_STATUS_IO_ERROR;
   }
 
-  long cpus = sysconf(_SC_NPROCESSORS_ONLN);
+  const long cpus = sysconf(_SC_NPROCESSORS_ONLN);
   uint32_t cpu_count = 0U;
   if (cpus > 0L) {
     cpu_count = (cpus > (long)UINT32_MAX) ? UINT32_MAX : (uint32_t)cpus;
@@ -111,7 +109,7 @@ dc_status_t dc_probe_host_os_version(char* buf, size_t capacity, size_t* out_req
     return arg_status;
   }
 
-  char version[256];
+  char version[256] = {0};
   if (!dc_read_os_release_pretty_name(version, sizeof(version))) {
     struct utsname uts;
     memset(&uts, 0, sizeof(uts));

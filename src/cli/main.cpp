@@ -4,6 +4,7 @@
 #include <exception>
 #include <iostream>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -56,8 +57,8 @@ int run_main_impl(int argc, char** argv) {
     args.emplace_back("driftcheck");
   } else {
     args.reserve(static_cast<std::size_t>(argc));
-    for (int i = 0; i < argc; ++i) {
-      const char* raw = argv[i] != nullptr ? argv[i] : "";
+    for (const char* entry : std::span<char*>(argv, static_cast<std::size_t>(argc))) {
+      const char* raw = entry != nullptr ? entry : "";
       auto valid = dc::utf8::validate(raw);
       if (!valid) {
         std::cerr << "error: invalid UTF-8 CLI argument: " << valid.error().format() << '\n';

@@ -9,11 +9,11 @@
 
 namespace dc::platform {
 
-enum class OsFamily { Unknown, Windows, Linux, MacOS };
+enum class OsFamily : std::uint8_t { Unknown, Windows, Linux, MacOS };
 
-enum class CpuArch { Unknown, X86_64, Arm64, X86, Arm };
+enum class CpuArch : std::uint8_t { Unknown, X86_64, Arm64, X86, Arm };
 
-enum class Endianness { Unknown, Little, Big };
+enum class Endianness : std::uint8_t { Unknown, Little, Big };
 
 struct HostInfo {
   std::uint32_t native_abi_version{};

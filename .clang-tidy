@@ -16,6 +16,6 @@ Checks: >
   -readability-identifier-length,
   -readability-magic-numbers
 WarningsAsErrors: '*'
-HeaderFilterRegex: '^(include/driftcheck|src|native/c/include|native/c/src)/.*'
+HeaderFilterRegex: '(^|[/\\])(include[/\\]driftcheck|src|native[/\\]c[/\\]src)[/\\].*'
 FormatStyle: file
 ...

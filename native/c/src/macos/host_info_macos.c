@@ -1,5 +1,3 @@
-#define _DARWIN_C_SOURCE
-
 #include "dc_native_internal.h"
 
 #include <limits.h>

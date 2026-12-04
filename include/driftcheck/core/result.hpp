@@ -12,7 +12,7 @@
 
 namespace dc {
 
-enum class ErrorCode {
+enum class ErrorCode : std::uint8_t {
   InvalidArgument,
   InvalidUtf8,
   PathError,
@@ -54,7 +54,10 @@ struct Error {
   [[nodiscard]] static Error make(ErrorCode err_code, std::string err_message,
                                   std::string err_context = {},
                                   std::uint32_t err_native_status = 0) {
-    return Error{err_code, std::move(err_message), std::move(err_context), err_native_status};
+    return Error{.code = err_code,
+                 .message = std::move(err_message),
+                 .context = std::move(err_context),
+                 .native_status = err_native_status};
   }
 
   [[nodiscard]] std::string format() const {
@@ -93,18 +96,15 @@ public:
     return Result(std::in_place_index<1>, std::move(err_val));
   }
 
-  template <typename U = T, std::enable_if_t<!std::is_same_v<std::decay_t<U>, E> &&
-                                                 !std::is_same_v<std::decay_t<U>, Result> &&
-                                                 std::is_constructible_v<T, U&&>,
-                                             int> = 0>
+  template <typename U = T>
+    requires(!std::is_same_v<std::decay_t<U>, E> && !std::is_same_v<std::decay_t<U>, Result> &&
+             std::is_constructible_v<T, U &&>)
   // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
   Result(U&& val) : storage_(std::in_place_index<0>, std::forward<U>(val)) {}
 
-  template <typename U = E,
-            std::enable_if_t<!std::is_same_v<std::decay_t<U>, T> &&
-                                 !std::is_same_v<std::decay_t<U>, Result> &&
-                                 std::is_constructible_v<E, U&&> && !std::is_convertible_v<U&&, T>,
-                             int> = 0>
+  template <typename U = E>
+    requires(!std::is_same_v<std::decay_t<U>, T> && !std::is_same_v<std::decay_t<U>, Result> &&
+             std::is_constructible_v<E, U &&> && !std::is_convertible_v<U &&, T>)
   // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
   Result(U&& err_val) : storage_(std::in_place_index<1>, std::forward<U>(err_val)) {}
 

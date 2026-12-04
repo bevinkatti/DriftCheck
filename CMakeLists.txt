@@ -145,6 +145,11 @@ else()
 endif()
 
 add_library(driftcheck_native STATIC ${DRIFTCHECK_NATIVE_SOURCES})
+if(APPLE)
+  target_compile_definitions(driftcheck_native PRIVATE _DARWIN_C_SOURCE)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_compile_definitions(driftcheck_native PRIVATE _POSIX_C_SOURCE=200809L)
+endif()
 target_include_directories(
   driftcheck_native
   PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/native/c/include"

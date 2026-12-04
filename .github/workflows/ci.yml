@@ -15,7 +15,7 @@ jobs:
         preset: [windows-msvc-debug, windows-msvc-release]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configure MSVC developer environment
         uses: ilammy/msvc-dev-cmd@v1
@@ -40,7 +40,7 @@ jobs:
         preset: [linux-gcc-debug, linux-release]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install build tools
         run: sudo apt-get update && sudo apt-get install -y ninja-build
@@ -59,7 +59,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Clang, Ninja, and LLVM tooling
         run: |
@@ -79,8 +79,32 @@ jobs:
 
       - name: Run clang-tidy
         run: |
-          find src native/c/src -type f \( -name '*.c' -o -name '*.cpp' \) \
-            -exec clang-tidy -p build/linux-clang-asan {} +
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          root = os.path.abspath(".")
+          src_prefix = os.path.join(root, "src") + os.sep
+          native_prefix = os.path.join(root, "native") + os.sep
+
+          with open("build/linux-clang-asan/compile_commands.json", encoding="utf-8") as fh:
+              entries = json.load(fh)
+
+          files = sorted({
+              os.path.abspath(entry["file"])
+              for entry in entries
+              if os.path.abspath(entry["file"]).startswith((src_prefix, native_prefix))
+          })
+          if not files:
+              raise SystemExit("No DriftCheck translation units found in compile_commands.json")
+
+          print("Running clang-tidy on", len(files), "translation units:")
+          for path in files:
+              print(" -", os.path.relpath(path, root))
+
+          subprocess.check_call(["clang-tidy", "-p", "build/linux-clang-asan", *files])
+          PY
 
       - name: Test under ASan and UBSan
         env:
@@ -90,17 +114,21 @@ jobs:
 
   macos-clang:
     name: macOS Apple Clang (${{ matrix.preset }})
-    runs-on: macos-14
+    # macos-14 was retired on 2026-11-02; macos-15 is the supported Apple Silicon runner.
+    runs-on: macos-15
     strategy:
       fail-fast: false
       matrix:
         preset: [macos-clang-debug, macos-clang-release]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Install Ninja
-        run: brew install ninja
+      - name: Ensure Ninja is installed
+        run: |
+          if ! command -v ninja >/dev/null 2>&1; then
+            brew install ninja
+          fi
 
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
