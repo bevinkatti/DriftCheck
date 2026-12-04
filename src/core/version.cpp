@@ -11,6 +11,10 @@
 
 namespace dc {
 
+std::string_view tool_version() noexcept {
+  return DRIFTCHECK_VERSION;
+}
+
 Result<VersionReport> collect_version_report() {
   auto host_res = platform::probe_host_info();
   if (!host_res) {
@@ -19,7 +23,7 @@ Result<VersionReport> collect_version_report() {
 
   VersionReport report;
   report.name = "DriftCheck";
-  report.version = DRIFTCHECK_VERSION;
+  report.version = std::string(tool_version());
   report.native_abi_version = host_res.value().native_abi_version;
   report.host = std::move(host_res).value();
   return report;

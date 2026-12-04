@@ -135,11 +135,14 @@ endif()
 set(DRIFTCHECK_NATIVE_SOURCES native/c/src/common/dc_native_common.c)
 
 if(WIN32)
-  list(APPEND DRIFTCHECK_NATIVE_SOURCES native/c/src/win32/host_info_win32.c)
+  list(APPEND DRIFTCHECK_NATIVE_SOURCES native/c/src/win32/host_info_win32.c
+       native/c/src/win32/fs_probe_win32.c)
 elseif(APPLE)
-  list(APPEND DRIFTCHECK_NATIVE_SOURCES native/c/src/macos/host_info_macos.c)
+  list(APPEND DRIFTCHECK_NATIVE_SOURCES native/c/src/macos/host_info_macos.c
+       native/c/src/macos/fs_probe_macos.c)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  list(APPEND DRIFTCHECK_NATIVE_SOURCES native/c/src/linux/host_info_linux.c)
+  list(APPEND DRIFTCHECK_NATIVE_SOURCES native/c/src/linux/host_info_linux.c
+       native/c/src/linux/fs_probe_linux.c)
 else()
   message(FATAL_ERROR "Unsupported target operating system: ${CMAKE_SYSTEM_NAME}")
 endif()
@@ -166,9 +169,14 @@ set_target_properties(
 # ---------------------------------------------------------------------------
 add_library(
   driftcheck_core STATIC
+  src/core/redact.cpp
   src/core/utf8.cpp
   src/core/version.cpp
+  src/diagnostics/diagnostic.cpp
+  src/discovery/discovery.cpp
+  src/platform/fs_probe.cpp
   src/platform/host_info.cpp
+  src/reporting/report.cpp
   src/cli/app.cpp)
 
 target_include_directories(driftcheck_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -210,7 +218,17 @@ if(DRIFTCHECK_BUILD_TESTS)
     tests/unit/utf8_test.cpp
     tests/unit/long_path_test.cpp
     tests/unit/native_abi_test.cpp
+    tests/unit/fs_probe_test.cpp
+    tests/unit/diagnostic_test.cpp
+    tests/unit/redact_test.cpp
+    tests/unit/discovery_test.cpp
     tests/unit/cli_test.cpp)
+
+  target_compile_definitions(driftcheck_tests
+                             PRIVATE DRIFTCHECK_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+  if(WIN32)
+    target_link_libraries(driftcheck_tests PRIVATE Advapi32)
+  endif()
 
   target_link_libraries(
     driftcheck_tests
@@ -247,6 +265,22 @@ if(DRIFTCHECK_BUILD_TESTS)
     COMMAND
       "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:driftcheck>" "-DEXPECTED_CODE=0"
       "-DARGS=version;--format;json" "-DEXPECTED_SUBSTRING=\"version\": \"${PROJECT_VERSION}\"" -P
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/check_cli_exit.cmake")
+
+  add_test(
+    NAME cli_smoke_probe_json
+    COMMAND
+      "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:driftcheck>" "-DEXPECTED_CODE=0"
+      "-DARGS=probe;--path;${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/cmake_cpp;--format;json"
+      "-DEXPECTED_SUBSTRING=\"case_sensitivity\":" -P
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/check_cli_exit.cmake")
+
+  add_test(
+    NAME cli_smoke_scan_json
+    COMMAND
+      "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:driftcheck>" "-DEXPECTED_CODE=0"
+      "-DARGS=scan;${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/cmake_cpp;--format;json"
+      "-DEXPECTED_SUBSTRING=\"build_systems\":" -P
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/check_cli_exit.cmake")
 
   add_test(

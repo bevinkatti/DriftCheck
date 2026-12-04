@@ -299,6 +299,41 @@ Result<std::string> path_to_utf8(const std::filesystem::path& path) {
 #endif
 }
 
+std::filesystem::path to_filesystem_access_path(const std::filesystem::path& path) {
+#ifdef _WIN32
+  auto ext_res = to_extended_length_win32_path(path.native());
+  if (ext_res) {
+    return {std::move(ext_res).value()};
+  }
+#endif
+  return path;
+}
+
+Result<std::string> canonical_display_utf8(const std::filesystem::path& path) {
+  const std::filesystem::path access_path = to_filesystem_access_path(path);
+  std::error_code ec;
+  std::filesystem::path canonical = std::filesystem::weakly_canonical(access_path, ec);
+  if (ec || canonical.empty()) {
+    canonical = access_path;
+  }
+
+  auto utf8_res = path_to_utf8(canonical);
+  if (!utf8_res) {
+    return utf8_res;
+  }
+
+  std::string display = std::move(utf8_res).value();
+#ifdef _WIN32
+  if (display.starts_with(R"(\\?\UNC\)")) {
+    return "\\\\" + display.substr(8U);
+  }
+  if (display.starts_with(R"(\\?\)")) {
+    return display.substr(4U);
+  }
+#endif
+  return display;
+}
+
 #ifdef _WIN32
 
 Result<std::wstring> utf8_to_wide(std::string_view utf8) {

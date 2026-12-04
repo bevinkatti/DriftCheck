@@ -16,6 +16,7 @@ struct VersionReport {
   platform::HostInfo host;
 };
 
+[[nodiscard]] std::string_view tool_version() noexcept;
 [[nodiscard]] Result<VersionReport> collect_version_report();
 [[nodiscard]] std::string format_version_text(const VersionReport& report);
 [[nodiscard]] std::string format_version_json(const VersionReport& report);
