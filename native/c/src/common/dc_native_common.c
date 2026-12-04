@@ -2,6 +2,92 @@
 
 #include <string.h>
 
+static int dc_is_cont(uint8_t byte) {
+  return (byte & UINT8_C(0xC0)) == UINT8_C(0x80);
+}
+
+static int dc_valid_3byte_b1(uint8_t b0, uint8_t b1) {
+  if (b0 == UINT8_C(0xE0)) {
+    return b1 >= UINT8_C(0xA0) && b1 <= UINT8_C(0xBF);
+  }
+  if (b0 == UINT8_C(0xED)) {
+    return b1 >= UINT8_C(0x80) && b1 <= UINT8_C(0x9F);
+  }
+  return dc_is_cont(b1);
+}
+
+static int dc_valid_4byte_b1(uint8_t b0, uint8_t b1) {
+  if (b0 == UINT8_C(0xF0)) {
+    return b1 >= UINT8_C(0x90) && b1 <= UINT8_C(0xBF);
+  }
+  if (b0 == UINT8_C(0xF4)) {
+    return b1 >= UINT8_C(0x80) && b1 <= UINT8_C(0x8F);
+  }
+  return dc_is_cont(b1);
+}
+
+static size_t dc_utf8_char_width(const uint8_t* bytes, size_t pos, size_t len) {
+  const uint8_t b0 = bytes[pos];
+  if (b0 <= UINT8_C(0x7F)) {
+    return 1U;
+  }
+  if (b0 >= UINT8_C(0xC2) && b0 <= UINT8_C(0xDF)) {
+    if (pos + 1U < len && dc_is_cont(bytes[pos + 1U])) {
+      return 2U;
+    }
+    return 0U;
+  }
+  if (b0 >= UINT8_C(0xE0) && b0 <= UINT8_C(0xEF)) {
+    if (pos + 2U < len && dc_valid_3byte_b1(b0, bytes[pos + 1U]) && dc_is_cont(bytes[pos + 2U])) {
+      return 3U;
+    }
+    return 0U;
+  }
+  if (b0 >= UINT8_C(0xF0) && b0 <= UINT8_C(0xF4)) {
+    if (pos + 3U < len && dc_valid_4byte_b1(b0, bytes[pos + 1U]) && dc_is_cont(bytes[pos + 2U]) &&
+        dc_is_cont(bytes[pos + 3U])) {
+      return 4U;
+    }
+    return 0U;
+  }
+  return 0U;
+}
+
+int dc_is_valid_utf8(const char* input) {
+  if (input == NULL) {
+    return 0;
+  }
+  const size_t len = strlen(input);
+  const uint8_t* bytes = (const uint8_t*)input;
+  size_t pos = 0U;
+  while (pos < len) {
+    const size_t width = dc_utf8_char_width(bytes, pos, len);
+    if (width == 0U) {
+      return 0;
+    }
+    pos += width;
+  }
+  return 1;
+}
+
+void dc_flip_ascii_case(const char* src, char* dst, size_t dst_cap) {
+  if (src == NULL || dst == NULL || dst_cap == 0U) {
+    return;
+  }
+  size_t i = 0U;
+  while (src[i] != '\0' && (i + 1U) < dst_cap) {
+    char ch = src[i];
+    if (ch >= 'a' && ch <= 'z') {
+      ch = (char)(ch - ('a' - 'A'));
+    } else if (ch >= 'A' && ch <= 'Z') {
+      ch = (char)(ch + ('a' - 'A'));
+    }
+    dst[i] = ch;
+    ++i;
+  }
+  dst[i] = '\0';
+}
+
 uint32_t dc_native_abi_version(void) {
   return DC_NATIVE_ABI_VERSION;
 }
@@ -42,6 +128,44 @@ dc_status_t dc_validate_and_init_host_info(dc_host_info_t* out_info) {
   memset(out_info, 0, sizeof(*out_info));
   out_info->struct_size = (uint32_t)sizeof(dc_host_info_t);
   out_info->abi_version = DC_NATIVE_ABI_VERSION;
+  return DC_STATUS_OK;
+}
+
+dc_status_t dc_validate_and_init_case_probe(const char* dir_path_utf8,
+                                            dc_case_probe_result_t* out_result) {
+  if (dir_path_utf8 == NULL || dir_path_utf8[0] == '\0' || out_result == NULL) {
+    return DC_STATUS_INVALID_ARG;
+  }
+  if (out_result->struct_size != (uint32_t)sizeof(dc_case_probe_result_t)) {
+    return DC_STATUS_INVALID_STRUCT_SIZE;
+  }
+  if (!dc_is_valid_utf8(dir_path_utf8)) {
+    return DC_STATUS_INVALID_UTF8;
+  }
+
+  memset(out_result, 0, sizeof(*out_result));
+  out_result->struct_size = (uint32_t)sizeof(dc_case_probe_result_t);
+  out_result->abi_version = DC_NATIVE_ABI_VERSION;
+  out_result->sensitivity = DC_CASE_UNKNOWN;
+  return DC_STATUS_OK;
+}
+
+dc_status_t dc_validate_and_init_symlink_probe(const char* dir_path_utf8,
+                                               dc_symlink_probe_result_t* out_result) {
+  if (dir_path_utf8 == NULL || dir_path_utf8[0] == '\0' || out_result == NULL) {
+    return DC_STATUS_INVALID_ARG;
+  }
+  if (out_result->struct_size != (uint32_t)sizeof(dc_symlink_probe_result_t)) {
+    return DC_STATUS_INVALID_STRUCT_SIZE;
+  }
+  if (!dc_is_valid_utf8(dir_path_utf8)) {
+    return DC_STATUS_INVALID_UTF8;
+  }
+
+  memset(out_result, 0, sizeof(*out_result));
+  out_result->struct_size = (uint32_t)sizeof(dc_symlink_probe_result_t);
+  out_result->abi_version = DC_NATIVE_ABI_VERSION;
+  out_result->capability = DC_SYMLINK_UNKNOWN;
   return DC_STATUS_OK;
 }
 

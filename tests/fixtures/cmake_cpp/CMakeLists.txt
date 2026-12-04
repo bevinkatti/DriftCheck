@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.25)
+project(SampleCpp LANGUAGES CXX)
+enable_testing()
+find_package(GTest REQUIRED)
+add_executable(sample_app src/main.cpp)

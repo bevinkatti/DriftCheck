@@ -30,6 +30,18 @@ namespace dc::utf8 {
  */
 [[nodiscard]] Result<std::string> path_to_utf8(const std::filesystem::path& path);
 
+/**
+ * Returns an OS-appropriate filesystem access path (on Windows, converts to
+ * `\\?\` extended-length form when possible; on POSIX returns `path`).
+ */
+[[nodiscard]] std::filesystem::path to_filesystem_access_path(const std::filesystem::path& path);
+
+/**
+ * Resolves `path` to a weakly-canonical UTF-8 display string (stripping any
+ * internal Windows `\\?\` or `\\?\UNC\` prefix for clean reporting).
+ */
+[[nodiscard]] Result<std::string> canonical_display_utf8(const std::filesystem::path& path);
+
 #ifdef _WIN32
 
 /**
