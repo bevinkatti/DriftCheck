@@ -1,0 +1,112 @@
+name: DriftCheck CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  windows-msvc:
+    name: Windows MSVC (${{ matrix.preset }})
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [windows-msvc-debug, windows-msvc-release]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }}
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }} --output-on-failure
+
+  linux-gcc:
+    name: Linux GCC (${{ matrix.preset }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [linux-gcc-debug, linux-release]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }}
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }} --output-on-failure
+
+  linux-clang-sanitizers-and-lint:
+    name: Linux Clang + ASan/UBSan + clang-tidy
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Clang, Ninja, and LLVM tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build clang lld clang-tidy clang-format
+
+      - name: Check clang-format
+        run: |
+          find include src native tests -type f \( -name '*.c' -o -name '*.h' -o -name '*.cpp' -o -name '*.hpp' \) \
+            -exec clang-format --dry-run --Werror {} +
+
+      - name: Configure
+        run: cmake --preset linux-clang-asan
+
+      - name: Build
+        run: cmake --build --preset linux-clang-asan
+
+      - name: Run clang-tidy
+        run: |
+          find src native/c/src -type f \( -name '*.c' -o -name '*.cpp' \) \
+            -exec clang-tidy -p build/linux-clang-asan {} +
+
+      - name: Test under ASan and UBSan
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --preset linux-clang-asan --output-on-failure
+
+  macos-clang:
+    name: macOS Apple Clang (${{ matrix.preset }})
+    runs-on: macos-14
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [macos-clang-debug, macos-clang-release]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: brew install ninja
+
+      - name: Configure
+        run: cmake --preset ${{ matrix.preset }}
+
+      - name: Build
+        run: cmake --build --preset ${{ matrix.preset }}
+
+      - name: Test
+        run: ctest --preset ${{ matrix.preset }} --output-on-failure
