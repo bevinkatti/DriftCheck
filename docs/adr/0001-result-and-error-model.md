@@ -12,7 +12,7 @@ DriftCheck targets strict **C++20** (`/std:c++20` on MSVC, `-std=c++20` on GCC a
 
 ## Decision
 
-1. **Implement a zero-dependency, `[[nodiscard]]` `dc::Result<T, E = dc::Error>`** in `include/driftcheck/core/result.hpp` using `std::variant` with explicit index construction (`std::in_place_index<0>` for value, `std::in_place_index<1>` for error) so `T` and `E` can even share the same underlying type safely, plus a dedicated `Result<void, E>` specialization.
+1. **Implement a zero-dependency, `[[nodiscard]]` `dc::Result<T, E = dc::Error>`** in `include/driftcheck/core/result.hpp` backed by tagged `std::optional<T>` / `std::optional<E>` storage (with distinct internal `OkTag` / `ErrTag` constructors so `T` and `E` can share the same underlying type safely, avoiding `libstdc++` `std::variant` static-analyzer false positives), plus a dedicated `Result<void, E>` specialization.
 2. **Define a structured `dc::Error` type** containing:
    - `dc::ErrorCode code` (typed enum class distinguishing invalid arguments, UTF-8 decoding errors, path errors, I/O errors, permission denials, unsupported operations, native ABI mismatches, and internal errors)
    - `std::string message` (human-readable diagnostic explanation)

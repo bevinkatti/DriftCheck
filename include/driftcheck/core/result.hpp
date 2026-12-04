@@ -8,7 +8,6 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
-#include <variant>
 
 namespace dc {
 
@@ -89,27 +88,27 @@ public:
   using error_type = E;
 
   [[nodiscard]] static Result ok(T val) {
-    return Result(std::in_place_index<0>, std::move(val));
+    return Result(OkTag{}, std::move(val));
   }
 
   [[nodiscard]] static Result err(E err_val) {
-    return Result(std::in_place_index<1>, std::move(err_val));
+    return Result(ErrTag{}, std::move(err_val));
   }
 
   template <typename U = T>
     requires(!std::is_same_v<std::decay_t<U>, E> && !std::is_same_v<std::decay_t<U>, Result> &&
              std::is_constructible_v<T, U &&>)
   // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
-  Result(U&& val) : storage_(std::in_place_index<0>, std::forward<U>(val)) {}
+  Result(U&& val) : value_(std::in_place, std::forward<U>(val)) {}
 
   template <typename U = E>
     requires(!std::is_same_v<std::decay_t<U>, T> && !std::is_same_v<std::decay_t<U>, Result> &&
              std::is_constructible_v<E, U &&> && !std::is_convertible_v<U &&, T>)
   // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
-  Result(U&& err_val) : storage_(std::in_place_index<1>, std::forward<U>(err_val)) {}
+  Result(U&& err_val) : error_(std::in_place, std::forward<U>(err_val)) {}
 
   [[nodiscard]] constexpr bool has_value() const noexcept {
-    return storage_.index() == 0;
+    return value_.has_value();
   }
 
   [[nodiscard]] constexpr explicit operator bool() const noexcept {
@@ -117,57 +116,57 @@ public:
   }
 
   [[nodiscard]] constexpr T& value() & {
-    if (!has_value()) {
+    if (!value_.has_value()) {
       throw std::logic_error("dc::Result::value() called on error result");
     }
-    return std::get<0>(storage_);
+    return value_.value();
   }
 
   [[nodiscard]] constexpr const T& value() const& {
-    if (!has_value()) {
+    if (!value_.has_value()) {
       throw std::logic_error("dc::Result::value() called on error result");
     }
-    return std::get<0>(storage_);
+    return value_.value();
   }
 
   [[nodiscard]] constexpr T&& value() && {
-    if (!has_value()) {
+    if (!value_.has_value()) {
       throw std::logic_error("dc::Result::value() called on error result");
     }
-    return std::get<0>(std::move(storage_));
+    return std::move(value_).value();
   }
 
   [[nodiscard]] constexpr E& error() & {
-    if (has_value()) {
+    if (!error_.has_value()) {
       throw std::logic_error("dc::Result::error() called on value result");
     }
-    return std::get<1>(storage_);
+    return error_.value();
   }
 
   [[nodiscard]] constexpr const E& error() const& {
-    if (has_value()) {
+    if (!error_.has_value()) {
       throw std::logic_error("dc::Result::error() called on value result");
     }
-    return std::get<1>(storage_);
+    return error_.value();
   }
 
   [[nodiscard]] constexpr E&& error() && {
-    if (has_value()) {
+    if (!error_.has_value()) {
       throw std::logic_error("dc::Result::error() called on value result");
     }
-    return std::get<1>(std::move(storage_));
+    return std::move(error_).value();
   }
 
   template <typename U> [[nodiscard]] T value_or(U&& fallback) const& {
-    if (has_value()) {
-      return std::get<0>(storage_);
+    if (value_.has_value()) {
+      return value_.value();
     }
     return static_cast<T>(std::forward<U>(fallback));
   }
 
   template <typename U> [[nodiscard]] T value_or(U&& fallback) && {
-    if (has_value()) {
-      return std::get<0>(std::move(storage_));
+    if (value_.has_value()) {
+      return std::move(value_).value();
     }
     return static_cast<T>(std::forward<U>(fallback));
   }
@@ -175,57 +174,60 @@ public:
   template <typename Fn> [[nodiscard]] auto map(Fn&& fn) const& {
     using Ret = std::decay_t<std::invoke_result_t<Fn, const T&>>;
     if constexpr (std::is_void_v<Ret>) {
-      if (!has_value()) {
-        return Result<void, E>::err(std::get<1>(storage_));
+      if (!value_.has_value()) {
+        return Result<void, E>::err(error());
       }
-      std::forward<Fn>(fn)(std::get<0>(storage_));
+      std::forward<Fn>(fn)(value_.value());
       return Result<void, E>::ok();
     } else {
-      if (!has_value()) {
-        return Result<Ret, E>::err(std::get<1>(storage_));
+      if (!value_.has_value()) {
+        return Result<Ret, E>::err(error());
       }
-      return Result<Ret, E>::ok(std::forward<Fn>(fn)(std::get<0>(storage_)));
+      return Result<Ret, E>::ok(std::forward<Fn>(fn)(value_.value()));
     }
   }
 
   template <typename Fn> [[nodiscard]] auto map(Fn&& fn) && {
     using Ret = std::decay_t<std::invoke_result_t<Fn, T&&>>;
     if constexpr (std::is_void_v<Ret>) {
-      if (!has_value()) {
-        return Result<void, E>::err(std::get<1>(std::move(storage_)));
+      if (!value_.has_value()) {
+        return Result<void, E>::err(std::move(*this).error());
       }
-      std::forward<Fn>(fn)(std::get<0>(std::move(storage_)));
+      std::forward<Fn>(fn)(std::move(value_).value());
       return Result<void, E>::ok();
     } else {
-      if (!has_value()) {
-        return Result<Ret, E>::err(std::get<1>(std::move(storage_)));
+      if (!value_.has_value()) {
+        return Result<Ret, E>::err(std::move(*this).error());
       }
-      return Result<Ret, E>::ok(std::forward<Fn>(fn)(std::get<0>(std::move(storage_))));
+      return Result<Ret, E>::ok(std::forward<Fn>(fn)(std::move(value_).value()));
     }
   }
 
   template <typename Fn> [[nodiscard]] auto and_then(Fn&& fn) const& {
     using NextResult = std::decay_t<std::invoke_result_t<Fn, const T&>>;
-    if (!has_value()) {
-      return NextResult::err(std::get<1>(storage_));
+    if (!value_.has_value()) {
+      return NextResult::err(error());
     }
-    return std::forward<Fn>(fn)(std::get<0>(storage_));
+    return std::forward<Fn>(fn)(value_.value());
   }
 
   template <typename Fn> [[nodiscard]] auto and_then(Fn&& fn) && {
     using NextResult = std::decay_t<std::invoke_result_t<Fn, T&&>>;
-    if (!has_value()) {
-      return NextResult::err(std::get<1>(std::move(storage_)));
+    if (!value_.has_value()) {
+      return NextResult::err(std::move(*this).error());
     }
-    return std::forward<Fn>(fn)(std::get<0>(std::move(storage_)));
+    return std::forward<Fn>(fn)(std::move(value_).value());
   }
 
 private:
-  template <std::size_t Index, typename Arg>
-  explicit Result(std::in_place_index_t<Index> tag, Arg&& arg)
-      : storage_(tag, std::forward<Arg>(arg)) {}
+  struct OkTag {};
+  struct ErrTag {};
 
-  std::variant<T, E> storage_;
+  explicit Result(OkTag /*tag*/, T val) : value_(std::in_place, std::move(val)) {}
+  explicit Result(ErrTag /*tag*/, E err_val) : error_(std::in_place, std::move(err_val)) {}
+
+  std::optional<T> value_;
+  std::optional<E> error_;
 };
 
 template <typename E> class [[nodiscard]] Result<void, E> {
@@ -244,7 +246,7 @@ public:
   }
 
   // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
-  Result(E err_val) : error_(std::move(err_val)) {}
+  Result(E err_val) : error_(std::in_place, std::move(err_val)) {}
 
   [[nodiscard]] constexpr bool has_value() const noexcept {
     return !error_.has_value();
@@ -255,38 +257,38 @@ public:
   }
 
   [[nodiscard]] constexpr E& error() & {
-    if (has_value()) {
+    if (!error_.has_value()) {
       throw std::logic_error("dc::Result<void>::error() called on ok result");
     }
-    return *error_;
+    return error_.value();
   }
 
   [[nodiscard]] constexpr const E& error() const& {
-    if (has_value()) {
+    if (!error_.has_value()) {
       throw std::logic_error("dc::Result<void>::error() called on ok result");
     }
-    return *error_;
+    return error_.value();
   }
 
   [[nodiscard]] constexpr E&& error() && {
-    if (has_value()) {
+    if (!error_.has_value()) {
       throw std::logic_error("dc::Result<void>::error() called on ok result");
     }
-    return *std::move(error_);
+    return std::move(error_).value();
   }
 
   template <typename Fn> [[nodiscard]] auto and_then(Fn&& fn) const& {
     using NextResult = std::decay_t<std::invoke_result_t<Fn>>;
-    if (!has_value()) {
-      return NextResult::err(*error_);
+    if (error_.has_value()) {
+      return NextResult::err(error_.value());
     }
     return std::forward<Fn>(fn)();
   }
 
   template <typename Fn> [[nodiscard]] auto and_then(Fn&& fn) && {
     using NextResult = std::decay_t<std::invoke_result_t<Fn>>;
-    if (!has_value()) {
-      return NextResult::err(*std::move(error_));
+    if (error_.has_value()) {
+      return NextResult::err(std::move(error_).value());
     }
     return std::forward<Fn>(fn)();
   }
