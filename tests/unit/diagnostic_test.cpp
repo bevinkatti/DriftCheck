@@ -47,46 +47,54 @@ TEST(DiagnosticTest, StaticFindingsAreCappedAtProbable) {
 }
 
 TEST(DiagnosticTest, RejectsUnverifiedOrStaticConfirmedAttempts) {
-  const auto empty_rule = Diagnostic::from_static_finding(
-      StaticDiagnosticSpec{.rule_id = "", .summary = "missing rule id"});
+  StaticDiagnosticSpec missing_rule_spec;
+  missing_rule_spec.summary = "missing rule id";
+  const auto empty_rule = Diagnostic::from_static_finding(missing_rule_spec);
   EXPECT_FALSE(empty_rule.has_value());
   EXPECT_EQ(empty_rule.error().code, dc::ErrorCode::InvalidArgument);
 
+  ProbeDiagnosticSpec static_probe_spec;
+  static_probe_spec.rule_id = "DC-FS-002";
+  static_probe_spec.detection_method = DetectionMethod::StaticAnalysis;
+  static_probe_spec.summary = "Attempted static probe";
   const auto static_method_probe = Diagnostic::from_verified_probe(
-      ProbeDiagnosticSpec{.rule_id = "DC-FS-002",
-                          .detection_method = DetectionMethod::StaticAnalysis,
-                          .summary = "Attempted static probe"},
-      VerifiedEvidence{.summary = "Observed collision", .probe_or_command = "driftcheck probe"});
+      static_probe_spec, VerifiedEvidence{.summary = "Observed collision",
+                                          .probe_or_command = "driftcheck probe",
+                                          .detail = {}});
   EXPECT_FALSE(static_method_probe.has_value());
   EXPECT_EQ(static_method_probe.error().code, dc::ErrorCode::InvalidArgument);
 
+  ProbeDiagnosticSpec empty_ev_spec;
+  empty_ev_spec.rule_id = "DC-FS-002";
+  empty_ev_spec.detection_method = DetectionMethod::RuntimeProbe;
+  empty_ev_spec.summary = "Attempted empty evidence";
   const auto missing_evidence_probe = Diagnostic::from_verified_probe(
-      ProbeDiagnosticSpec{.rule_id = "DC-FS-002",
-                          .detection_method = DetectionMethod::RuntimeProbe,
-                          .summary = "Attempted empty evidence"},
-      VerifiedEvidence{.summary = "", .probe_or_command = ""});
+      empty_ev_spec, VerifiedEvidence{.summary = "", .probe_or_command = "", .detail = {}});
   EXPECT_FALSE(missing_evidence_probe.has_value());
   EXPECT_EQ(missing_evidence_probe.error().code, dc::ErrorCode::InvalidArgument);
 }
 
 TEST(DiagnosticTest, UpgradesStaticFindingToConfirmedOnlyWithVerifiedEvidence) {
-  auto static_res = Diagnostic::from_static_finding(StaticDiagnosticSpec{
-      .rule_id = "DC-FS-003",
-      .severity = Severity::Error,
-      .category = Category::Filesystem,
-      .confidence = StaticConfidence::Potential,
-      .summary = "Symlink in repository requires symlink privilege on Windows"});
+  StaticDiagnosticSpec symlink_spec;
+  symlink_spec.rule_id = "DC-FS-003";
+  symlink_spec.severity = Severity::Error;
+  symlink_spec.category = Category::Filesystem;
+  symlink_spec.confidence = StaticConfidence::Potential;
+  symlink_spec.summary = "Symlink in repository requires symlink privilege on Windows";
+  auto static_res = Diagnostic::from_static_finding(symlink_spec);
   ASSERT_TRUE(static_res.has_value());
   EXPECT_EQ(static_res.value().confidence(), Confidence::Potential);
 
   // Rejects upgrade with StaticAnalysis or missing evidence.
   EXPECT_FALSE(static_res.value()
                    .upgrade_to_confirmed(VerifiedEvidence{.summary = "Probe failed",
-                                                          .probe_or_command = "driftcheck probe"},
+                                                          .probe_or_command = "driftcheck probe",
+                                                          .detail = {}},
                                          DetectionMethod::StaticAnalysis)
                    .has_value());
   EXPECT_FALSE(static_res.value()
-                   .upgrade_to_confirmed(VerifiedEvidence{.summary = "", .probe_or_command = ""})
+                   .upgrade_to_confirmed(
+                       VerifiedEvidence{.summary = "", .probe_or_command = "", .detail = {}})
                    .has_value());
 
   auto upgraded_res = static_res.value().upgrade_to_confirmed(
@@ -111,10 +119,12 @@ TEST(DiagnosticTest, SerializesAllRequiredFieldsAndRedactsSecrets) {
           .affected_platforms = {"linux", "windows"},
           .source_location =
               SourceLocation{.file = ".github/workflows/ci.yml", .line = 18U, .column = 5U},
+          .evidence = {},
           .remediation = "Remove embedded secret from workflow",
           .reproduction_steps = {"Inspect CI environment"}},
       VerifiedEvidence{.summary = "Verified secret leak in workflow config",
-                       .probe_or_command = "driftcheck scan"});
+                       .probe_or_command = "driftcheck scan",
+                       .detail = {}});
   ASSERT_TRUE(diag_res.has_value());
 
   const std::string json_text = dc::reporting::format_diagnostic_json(diag_res.value());

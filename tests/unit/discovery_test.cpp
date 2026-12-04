@@ -157,7 +157,7 @@ TEST(DiscoveryTest, DiscoversFilesBeyond260Characters) {
   ASSERT_FALSE(temp.path().empty());
 
   std::filesystem::path deep = temp.path();
-  for (int i = 0; i < 14; ++i) {
+  for (int i = 0; i < 16; ++i) {
     deep /= "deep_repo_segment_" + std::to_string(i);
   }
 
