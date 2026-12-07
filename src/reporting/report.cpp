@@ -146,6 +146,34 @@ std::string format_scan_text(const ScanReport& report) {
       << ", symlinks_skipped=" << report.discovery.symlinks_skipped
       << ", unreadable=" << report.discovery.unreadable_entries << '\n';
   oss << "diagnostics: " << report.diagnostics.size() << '\n';
+  for (std::size_t i = 0; i < report.diagnostics.size(); ++i) {
+    const diagnostics::Diagnostic& diag = report.diagnostics[i];
+    oss << "  [" << (i + 1U) << "] " << diag.rule_id() << " ["
+        << diagnostics::to_string_view(diag.severity()) << "] ["
+        << diagnostics::to_string_view(diag.confidence()) << "] ";
+    const auto& opt_loc = diag.source_location();
+    if (opt_loc.has_value()) {
+      oss << dc::redact::redact_text(opt_loc->file);
+      if (opt_loc->line > 0U) {
+        oss << ':' << opt_loc->line;
+      }
+    } else {
+      oss << "(repository)";
+    }
+    oss << '\n';
+    oss << "      summary: " << dc::redact::redact_text(diag.summary()) << '\n';
+    if (!diag.evidence().empty()) {
+      const diagnostics::EvidenceItem& primary_ev = diag.evidence().front();
+      oss << "      evidence: " << dc::redact::redact_text(primary_ev.summary);
+      if (!primary_ev.detail.empty()) {
+        oss << " (" << dc::redact::redact_text(primary_ev.detail) << ')';
+      }
+      oss << '\n';
+    }
+    if (!diag.remediation().empty()) {
+      oss << "      remediation: " << dc::redact::redact_text(diag.remediation()) << '\n';
+    }
+  }
   if (!report.discovery.warnings.empty()) {
     append_csv_line(oss, "warnings", report.discovery.warnings);
   }

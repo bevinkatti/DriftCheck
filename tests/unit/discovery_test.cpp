@@ -262,4 +262,44 @@ TEST(DiscoveryTest, AllowsExplicitScanOfRootNamedBuildOrTarget) {
   EXPECT_TRUE(contains_item(res.value().manifests, "CMakeLists.txt"));
 }
 
+TEST(DiscoveryTest, ExcludesCustomDirectoriesAndCapturesScannedEntries) {
+  ScopedDiscoveryTempDir temp("dc_disc_custom_excl");
+  ASSERT_FALSE(temp.path().empty());
+
+  std::filesystem::create_directories(temp.path() / "src");
+  std::filesystem::create_directories(temp.path() / "tests" / "fixtures");
+  std::filesystem::create_directories(temp.path() / "vendor" / "sub");
+
+  {
+    std::ofstream s(temp.path() / "src" / "app.cpp");
+    s << "int main() { return 0; }\n";
+    std::ofstream f(temp.path() / "tests" / "fixtures" / "ignored.py");
+    f << "x = 1\n";
+    std::ofstream v(temp.path() / "vendor" / "sub" / "Cargo.toml");
+    v << "[package]\nname = \"v\"\n";
+  }
+
+  dc::discovery::DiscoveryOptions opts;
+  opts.excluded_dirs = {"tests/fixtures/", "./vendor"};
+
+  const auto res = dc::discovery::discover_repository_detailed(temp.path(), opts);
+  ASSERT_TRUE(res.has_value()) << res.error().format();
+
+  EXPECT_EQ(res.value().summary.excluded_directories, 2U);
+  EXPECT_EQ(res.value().summary.files_scanned, 1U);
+  EXPECT_TRUE(contains_item(res.value().summary.languages, "cpp"));
+  EXPECT_FALSE(contains_item(res.value().summary.languages, "python"));
+  EXPECT_FALSE(contains_item(res.value().summary.languages, "rust"));
+
+  bool saw_app = false;
+  for (const auto& entry : res.value().entries) {
+    if (entry.relative_path == "src/app.cpp") {
+      saw_app = true;
+    }
+    EXPECT_EQ(entry.relative_path.find("tests/fixtures"), std::string::npos);
+    EXPECT_EQ(entry.relative_path.find("vendor"), std::string::npos);
+  }
+  EXPECT_TRUE(saw_app);
+}
+
 } // namespace

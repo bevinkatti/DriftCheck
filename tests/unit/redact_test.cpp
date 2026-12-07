@@ -62,4 +62,15 @@ TEST(RedactTest, RedactsSensitiveEnvVarsAndUrlCredentials) {
   EXPECT_NE(redacted.find("https://[REDACTED]@git.example.com/org/repo.git"), std::string::npos);
 }
 
+TEST(RedactTest, RedactionIsIdempotentWithCombinedTokenAndKeyValue) {
+  const std::string gh_tok = std::string("ghp_") + "1234567890abcdef1234";
+  const std::string input = "export GITHUB_TOKEN=" + gh_tok + " && ./deploy.sh";
+  const std::string once = dc::redact::redact_text(input);
+  const std::string twice = dc::redact::redact_text(once);
+
+  EXPECT_EQ(once.find(gh_tok), std::string::npos);
+  EXPECT_EQ(once, "export GITHUB_TOKEN=[REDACTED:GITHUB_TOKEN] && ./deploy.sh");
+  EXPECT_EQ(twice, once);
+}
+
 } // namespace
