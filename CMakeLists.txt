@@ -177,6 +177,13 @@ add_library(
   src/platform/fs_probe.cpp
   src/platform/host_info.cpp
   src/reporting/report.cpp
+  src/rules/rule_engine.cpp
+  src/rules/fs_case_collision_rule.cpp
+  src/rules/fs_invalid_name_rule.cpp
+  src/rules/fs_host_paths_rule.cpp
+  src/rules/fs_symlink_rule.cpp
+  src/rules/proc_shell_assumptions_rule.cpp
+  src/rules/rt_script_encoding_rule.cpp
   src/cli/app.cpp)
 
 target_include_directories(driftcheck_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -222,6 +229,8 @@ if(DRIFTCHECK_BUILD_TESTS)
     tests/unit/diagnostic_test.cpp
     tests/unit/redact_test.cpp
     tests/unit/discovery_test.cpp
+    tests/unit/rules_fs_test.cpp
+    tests/unit/rules_proc_rt_test.cpp
     tests/unit/cli_test.cpp)
 
   target_compile_definitions(driftcheck_tests
@@ -281,6 +290,14 @@ if(DRIFTCHECK_BUILD_TESTS)
       "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:driftcheck>" "-DEXPECTED_CODE=0"
       "-DARGS=scan;${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/cmake_cpp;--format;json"
       "-DEXPECTED_SUBSTRING=\"build_systems\":" -P
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/check_cli_exit.cmake")
+
+  add_test(
+    NAME cli_smoke_dogfood_repo_clean
+    COMMAND
+      "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:driftcheck>" "-DEXPECTED_CODE=0"
+      "-DARGS=scan;${CMAKE_CURRENT_SOURCE_DIR};--exclude;tests/fixtures;--fail-on;warning;--format;json"
+      "-DEXPECTED_SUBSTRING=\"diagnostics\": []" -P
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cmake/check_cli_exit.cmake")
 
   add_test(

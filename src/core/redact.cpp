@@ -306,6 +306,11 @@ struct TokenPattern {
   return out;
 }
 
+[[nodiscard]] constexpr bool is_unquoted_delimiter(char ch) noexcept {
+  return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == ',' || ch == ';' ||
+         ch == '}' || ch == ']';
+}
+
 [[nodiscard]] std::size_t find_value_end(std::string_view line, std::size_t val_start, bool quoted,
                                          char quote_char) noexcept {
   if (quoted) {
@@ -323,11 +328,18 @@ struct TokenPattern {
     return line.size();
   }
 
+  const std::string_view tail = line.substr(val_start);
+  if (tail.starts_with("[REDACTED]") || tail.starts_with("[REDACTED:")) {
+    const std::size_t close = line.find(']', val_start);
+    if (close != std::string_view::npos &&
+        (close + 1U == line.size() || is_unquoted_delimiter(line[close + 1U]))) {
+      return close + 1U;
+    }
+  }
+
   std::size_t cur = val_start;
   while (cur < line.size()) {
-    const char ch = line[cur];
-    if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == ',' || ch == ';' ||
-        ch == '}' || ch == ']') {
+    if (is_unquoted_delimiter(line[cur])) {
       break;
     }
     ++cur;
@@ -372,8 +384,8 @@ struct TokenPattern {
   const std::size_t val_end = find_value_end(line, val_start, quoted, quote_char);
   const std::string_view value = line.substr(val_start, val_end - val_start);
 
-  if (value.empty() || value == "[REDACTED]" || value.starts_with("${") ||
-      value.starts_with("$(")) {
+  if (value.empty() || value == "[REDACTED]" || value.starts_with("[REDACTED:") ||
+      value.starts_with("${") || value.starts_with("$(")) {
     out.append(line.substr(pos, val_end - pos));
     out_next_pos = val_end;
     return true;

@@ -1,9 +1,14 @@
 #include "driftcheck/cli/app.hpp"
+#include "driftcheck/core/utf8.hpp"
 
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #ifndef DRIFTCHECK_FIXTURES_DIR
@@ -11,6 +16,33 @@
 #endif
 
 namespace {
+
+class ScopedCliTempDir {
+public:
+  explicit ScopedCliTempDir(const std::string& prefix) {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto sub = dc::utf8::path_from_utf8(prefix + "_" + std::to_string(stamp));
+    if (sub) {
+      path_ = std::filesystem::temp_directory_path() / sub.value();
+      std::filesystem::create_directories(path_);
+    }
+  }
+
+  ~ScopedCliTempDir() {
+    std::error_code ec;
+    std::filesystem::remove_all(path_, ec);
+  }
+
+  ScopedCliTempDir(const ScopedCliTempDir&) = delete;
+  ScopedCliTempDir& operator=(const ScopedCliTempDir&) = delete;
+
+  [[nodiscard]] const std::filesystem::path& path() const noexcept {
+    return path_;
+  }
+
+private:
+  std::filesystem::path path_;
+};
 
 TEST(CliTest, HelpReturnsExitZeroAndListsPhase1Commands) {
   std::ostringstream out;
@@ -170,6 +202,8 @@ TEST(CliTest, InvalidArgsReturnExitCodeTwo) {
       {"driftcheck", "version", "--format", "yaml"},
       {"driftcheck", "probe", "--format", "xml"},
       {"driftcheck", "scan", ".", "--format", "toml"},
+      {"driftcheck", "scan", ".", "--fail-on", "fatal"},
+      {"driftcheck", "scan", ".", "--exclude", ""},
   };
 
   for (const auto& args : bad_invocations) {
@@ -178,6 +212,75 @@ TEST(CliTest, InvalidArgsReturnExitCodeTwo) {
     const int code = dc::cli::run(args, out, err);
     EXPECT_EQ(code, dc::cli::kExitInvalidArgs);
     EXPECT_FALSE(err.str().empty());
+  }
+}
+
+TEST(CliTest, ScanFailOnReturnsExitCodeThreeAndExcludeFiltersDirectories) {
+  ScopedCliTempDir temp("dc_cli_phase2");
+  ASSERT_FALSE(temp.path().empty());
+
+  const auto utf8_root = dc::utf8::path_to_utf8(temp.path());
+  ASSERT_TRUE(utf8_root.has_value());
+
+  std::filesystem::create_directories(temp.path() / "src");
+  std::filesystem::create_directories(temp.path() / "ignored_dir");
+  {
+    std::ofstream cmake_ofs(temp.path() / "CMakeLists.txt");
+    cmake_ofs << "cmake_minimum_required(VERSION 3.25)\nproject(Demo LANGUAGES CXX)\n";
+    cmake_ofs << "add_executable(app src/main.cpp)\n";
+
+    std::ofstream main_ofs(temp.path() / "src" / "main.cpp");
+    main_ofs << "int main() { return 0; }\n";
+
+    // Warning inside root package.json (DC-PROC-001)
+    std::ofstream pkg_ofs(temp.path() / "package.json");
+    pkg_ofs << "{ \"name\": \"demo\", \"scripts\": { \"clean\": \"rm -rf dist\" } }\n";
+
+    // Error inside ignored_dir (CRLF .sh -> DC-RT-001)
+    std::ofstream sh_ofs(temp.path() / "ignored_dir" / "bad.sh", std::ios::binary);
+    sh_ofs << "#!/bin/sh\r\necho bad\n";
+  }
+
+  // 1. Without --fail-on, successful scan still exits 0 even with diagnostics.
+  {
+    std::ostringstream out;
+    std::ostringstream err;
+    const int code = dc::cli::run({"driftcheck", "scan", utf8_root.value()}, out, err);
+    EXPECT_EQ(code, dc::cli::kExitOk);
+    EXPECT_TRUE(err.str().empty());
+    EXPECT_NE(out.str().find("DC-PROC-001"), std::string::npos);
+    EXPECT_NE(out.str().find("DC-RT-001"), std::string::npos);
+    EXPECT_NE(out.str().find("remediation:"), std::string::npos);
+  }
+
+  // 2. With --exclude ignored_dir, DC-RT-001 (error) is skipped; only DC-PROC-001 (warning) stays.
+  //    So --fail-on error exits 0, while --fail-on warning exits 3.
+  {
+    std::ostringstream out;
+    std::ostringstream err;
+    const int code = dc::cli::run({"driftcheck", "scan", "--exclude", "ignored_dir", "--fail-on",
+                                   "error", "--format", "json", utf8_root.value()},
+                                  out, err);
+    EXPECT_EQ(code, dc::cli::kExitOk);
+    EXPECT_TRUE(err.str().empty());
+    const auto parsed = nlohmann::json::parse(out.str());
+    EXPECT_EQ(parsed.at("schema_version"), "1.0");
+    ASSERT_EQ(parsed.at("diagnostics").size(), 1U);
+    EXPECT_EQ(parsed.at("diagnostics")[0].at("rule_id"), "DC-PROC-001");
+  }
+
+  {
+    std::ostringstream out;
+    std::ostringstream err;
+    const int code =
+        dc::cli::run({"driftcheck", "scan", utf8_root.value(), "--exclude", "ignored_dir",
+                      "--exclude", "extra_nonexistent", "--fail-on", "warning", "--format", "json"},
+                     out, err);
+    EXPECT_EQ(code, dc::cli::kExitThresholdFailed);
+    EXPECT_TRUE(err.str().empty());
+    const auto parsed = nlohmann::json::parse(out.str());
+    ASSERT_EQ(parsed.at("diagnostics").size(), 1U);
+    EXPECT_EQ(parsed.at("diagnostics")[0].at("rule_id"), "DC-PROC-001");
   }
 }
 

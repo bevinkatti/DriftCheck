@@ -59,7 +59,38 @@ namespace {
   while (rel.starts_with("./")) {
     rel.erase(0U, 2U);
   }
+  while (rel.size() > 1U && rel.back() == '/') {
+    rel.pop_back();
+  }
   return rel;
+}
+
+[[nodiscard]] std::vector<std::string>
+normalize_excluded_patterns(const std::vector<std::string>& raw_patterns) {
+  std::vector<std::string> normalized;
+  normalized.reserve(raw_patterns.size());
+  for (const std::string& raw : raw_patterns) {
+    std::string pat = normalize_relative_posix(raw);
+    while (!pat.empty() && pat.front() == '/') {
+      pat.erase(0U, 1U);
+    }
+    if (!pat.empty() && pat != ".") {
+      normalized.push_back(std::move(pat));
+    }
+  }
+  return normalized;
+}
+
+[[nodiscard]] bool is_custom_excluded_directory(std::string_view dir_name,
+                                                std::string_view rel_path,
+                                                const std::vector<std::string>& patterns) noexcept {
+  return std::ranges::any_of(patterns, [dir_name, rel_path](const std::string& pat) {
+    if (pat.find('/') == std::string::npos) {
+      return dir_name == pat || rel_path == pat;
+    }
+    return rel_path == pat || (rel_path.size() > pat.size() && rel_path.starts_with(pat) &&
+                               rel_path[pat.size()] == '/');
+  });
 }
 
 [[nodiscard]] bool is_safe_relative_path(std::string_view rel) noexcept {
@@ -309,6 +340,8 @@ struct QueueDir {
 struct TraversalState {
   DiscoverySummary summary;
   DiscoveryCollectors collectors;
+  std::vector<ScannedEntry> entries;
+  std::vector<std::string> custom_excludes;
   std::set<std::filesystem::path> visited_dirs;
   std::queue<QueueDir> queue;
   std::size_t seen_entries{0};
@@ -343,6 +376,70 @@ resolve_target_root(const std::filesystem::path& raw_path, std::string_view utf8
   return canonical_root;
 }
 
+void record_symlink_entry(const std::filesystem::directory_entry& entry, std::string_view filename,
+                          std::string_view rel_path, const QueueDir& current,
+                          TraversalState& state) {
+  ++state.summary.symlinks_skipped;
+  state.collectors.warnings.push_back("Skipped symlink without following: " +
+                                      std::string(rel_path));
+  std::error_code link_ec;
+  const std::filesystem::path target =
+      std::filesystem::read_symlink(dc::utf8::to_filesystem_access_path(entry.path()), link_ec);
+  std::string target_utf8;
+  if (!link_ec && !target.empty()) {
+    auto target_res = dc::utf8::path_to_utf8(target);
+    if (target_res) {
+      target_utf8 = std::move(target_res).value();
+    }
+  }
+  ScannedEntry scanned;
+  scanned.relative_path = std::string(rel_path);
+  scanned.parent_dir = current.rel_prefix;
+  scanned.name = std::string(filename);
+  scanned.kind = EntryKind::Symlink;
+  scanned.symlink_target = std::move(target_utf8);
+  state.entries.push_back(std::move(scanned));
+}
+
+void record_directory_entry(const std::filesystem::directory_entry& entry,
+                            std::string_view filename, std::string_view rel_path,
+                            const QueueDir& current, const DiscoveryOptions& options,
+                            TraversalState& state) {
+  if (filename == ".git") {
+    state.summary.git_repo_detected = true;
+  }
+  if ((options.use_default_exclusions && is_default_excluded_directory(filename)) ||
+      is_custom_excluded_directory(filename, rel_path, state.custom_excludes)) {
+    ++state.summary.excluded_directories;
+    return;
+  }
+  if (filename == ".git") {
+    return;
+  }
+  ScannedEntry scanned;
+  scanned.relative_path = std::string(rel_path);
+  scanned.parent_dir = current.rel_prefix;
+  scanned.name = std::string(filename);
+  scanned.kind = EntryKind::Directory;
+  state.entries.push_back(std::move(scanned));
+  if (current.depth + 1U > options.max_depth) {
+    state.collectors.warnings.push_back("Max traversal depth reached at: " + std::string(rel_path));
+    return;
+  }
+  std::error_code canon_ec;
+  std::filesystem::path sub_canon = std::filesystem::weakly_canonical(entry.path(), canon_ec);
+  if (canon_ec || sub_canon.empty()) {
+    sub_canon = entry.path();
+  }
+  if (!state.visited_dirs.insert(sub_canon).second) {
+    state.collectors.warnings.push_back("Skipped directory cycle at: " + std::string(rel_path));
+    return;
+  }
+  state.queue.push(QueueDir{.abs_path = std::move(sub_canon),
+                            .rel_prefix = std::string(rel_path),
+                            .depth = current.depth + 1U});
+}
+
 void handle_directory_entry(const std::filesystem::directory_entry& entry,
                             std::string_view filename, std::string_view rel_path,
                             const QueueDir& current, const DiscoveryOptions& options,
@@ -355,45 +452,23 @@ void handle_directory_entry(const std::filesystem::directory_entry& entry,
   }
 
   if (std::filesystem::is_symlink(sym_status)) {
-    ++state.summary.symlinks_skipped;
-    state.collectors.warnings.push_back("Skipped symlink without following: " +
-                                        std::string(rel_path));
+    record_symlink_entry(entry, filename, rel_path, current, state);
     return;
   }
 
   if (std::filesystem::is_directory(sym_status)) {
-    if (filename == ".git") {
-      state.summary.git_repo_detected = true;
-    }
-    if (options.use_default_exclusions && is_default_excluded_directory(filename)) {
-      ++state.summary.excluded_directories;
-      return;
-    }
-    if (filename == ".git") {
-      return;
-    }
-    if (current.depth + 1U > options.max_depth) {
-      state.collectors.warnings.push_back("Max traversal depth reached at: " +
-                                          std::string(rel_path));
-      return;
-    }
-    std::error_code canon_ec;
-    std::filesystem::path sub_canon = std::filesystem::weakly_canonical(entry.path(), canon_ec);
-    if (canon_ec || sub_canon.empty()) {
-      sub_canon = entry.path();
-    }
-    if (!state.visited_dirs.insert(sub_canon).second) {
-      state.collectors.warnings.push_back("Skipped directory cycle at: " + std::string(rel_path));
-      return;
-    }
-    state.queue.push(QueueDir{.abs_path = std::move(sub_canon),
-                              .rel_prefix = std::string(rel_path),
-                              .depth = current.depth + 1U});
+    record_directory_entry(entry, filename, rel_path, current, options, state);
     return;
   }
 
   if (std::filesystem::is_regular_file(sym_status)) {
     ++state.summary.files_scanned;
+    ScannedEntry scanned;
+    scanned.relative_path = std::string(rel_path);
+    scanned.parent_dir = current.rel_prefix;
+    scanned.name = std::string(filename);
+    scanned.kind = EntryKind::File;
+    state.entries.push_back(std::move(scanned));
     auto ext_res = dc::utf8::path_to_utf8(entry.path().extension());
     if (ext_res) {
       classify_by_extension(to_lower_ascii(ext_res.value()), state.collectors);
@@ -448,24 +523,25 @@ void scan_single_directory(const QueueDir& current, const DiscoveryOptions& opti
 
 } // namespace
 
-Result<DiscoverySummary> discover_repository(const std::filesystem::path& target_path,
-                                             const DiscoveryOptions& options) {
+Result<DiscoveryData> discover_repository_detailed(const std::filesystem::path& target_path,
+                                                   const DiscoveryOptions& options) {
   if (target_path.empty()) {
     return Error::make(ErrorCode::InvalidArgument, "Target repository path cannot be empty");
   }
 
   auto utf8_target_res = dc::utf8::path_to_utf8(target_path);
   if (!utf8_target_res) {
-    return Result<DiscoverySummary>::err(std::move(utf8_target_res).error());
+    return Result<DiscoveryData>::err(std::move(utf8_target_res).error());
   }
 
   auto root_res = resolve_target_root(target_path, utf8_target_res.value());
   if (!root_res) {
-    return Result<DiscoverySummary>::err(std::move(root_res).error());
+    return Result<DiscoveryData>::err(std::move(root_res).error());
   }
   const std::filesystem::path canonical_root = std::move(root_res).value();
 
   TraversalState state;
+  state.custom_excludes = normalize_excluded_patterns(options.excluded_dirs);
   auto display_target_res = dc::utf8::canonical_display_utf8(canonical_root);
   state.summary.target_path =
       display_target_res ? std::move(display_target_res).value() : utf8_target_res.value();
@@ -493,7 +569,28 @@ Result<DiscoverySummary> discover_repository(const std::filesystem::path& target
                                   state.collectors.ci_configs.end());
   std::ranges::sort(state.collectors.warnings);
   state.summary.warnings = std::move(state.collectors.warnings);
-  return state.summary;
+
+  std::ranges::sort(state.entries, [](const ScannedEntry& lhs, const ScannedEntry& rhs) {
+    if (lhs.relative_path != rhs.relative_path) {
+      return lhs.relative_path < rhs.relative_path;
+    }
+    return static_cast<std::uint8_t>(lhs.kind) < static_cast<std::uint8_t>(rhs.kind);
+  });
+
+  DiscoveryData data;
+  data.summary = std::move(state.summary);
+  data.resolved_root = canonical_root;
+  data.entries = std::move(state.entries);
+  return data;
+}
+
+Result<DiscoverySummary> discover_repository(const std::filesystem::path& target_path,
+                                             const DiscoveryOptions& options) {
+  auto detailed = discover_repository_detailed(target_path, options);
+  if (!detailed) {
+    return Result<DiscoverySummary>::err(std::move(detailed).error());
+  }
+  return std::move(detailed).value().summary;
 }
 
 } // namespace dc::discovery

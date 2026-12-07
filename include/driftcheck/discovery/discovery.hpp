@@ -16,6 +16,20 @@ struct DiscoveryOptions {
   std::size_t max_depth{64};
   std::size_t max_manifest_bytes{1048576};
   bool use_default_exclusions{true};
+  std::vector<std::string> excluded_dirs;
+};
+
+enum class EntryKind : std::uint8_t { File, Directory, Symlink };
+
+struct ScannedEntry {
+  std::string relative_path;
+  std::string parent_dir;
+  std::string name;
+  EntryKind kind{EntryKind::File};
+  std::string symlink_target;
+
+  [[nodiscard]] friend bool operator==(const ScannedEntry& lhs,
+                                       const ScannedEntry& rhs) noexcept = default;
 };
 
 struct DiscoverySummary {
@@ -35,6 +49,12 @@ struct DiscoverySummary {
   std::uint64_t unreadable_entries{0};
 };
 
+struct DiscoveryData {
+  DiscoverySummary summary;
+  std::filesystem::path resolved_root;
+  std::vector<ScannedEntry> entries;
+};
+
 /**
  * Passively inspects `target_path` without executing any repository scripts,
  * build targets, or binaries. Guards against symlink loops and path traversal
@@ -42,6 +62,14 @@ struct DiscoverySummary {
  */
 [[nodiscard]] Result<DiscoverySummary> discover_repository(const std::filesystem::path& target_path,
                                                            const DiscoveryOptions& options = {});
+
+/**
+ * Performs passive repository discovery and also returns the canonicalized
+ * resolved root and deterministically ordered scanned relative entries.
+ */
+[[nodiscard]] Result<DiscoveryData>
+discover_repository_detailed(const std::filesystem::path& target_path,
+                             const DiscoveryOptions& options = {});
 
 } // namespace dc::discovery
 
