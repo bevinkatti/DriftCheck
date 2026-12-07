@@ -804,12 +804,13 @@ struct CmakeFrame {
 };
 
 [[nodiscard]] OsGuardScope active_cmake_scope(const std::vector<CmakeFrame>& stack) noexcept {
-  for (auto it = stack.rbegin(); it != stack.rend(); ++it) {
-    if (it->scope != OsGuardScope::Neutral) {
-      return it->scope;
+  OsGuardScope active = OsGuardScope::Neutral;
+  for (const CmakeFrame& frame : stack) {
+    if (frame.scope != OsGuardScope::Neutral) {
+      active = frame.scope;
     }
   }
-  return OsGuardScope::Neutral;
+  return active;
 }
 
 void update_cmake_scope_stack(std::string_view clean, std::string_view lower,
